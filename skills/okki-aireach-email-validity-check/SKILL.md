@@ -2,14 +2,22 @@
 name: okki-aireach-email-validity-check
 description: 基于 AiReach 独有数据库与历史触达记录，判断邮箱是否有效，评估邮箱质量。
 ---
-## 0. 初始化
+# Email Trust Verifier (邮箱可信度核验器)
 
-本技能依赖 OKKI AiReach 能力，执行前必须先确认 `aireach-cli` 可用且当前环境已授权。若缺少 `aireach-cli`，请先通过 npm 安装：`npm install -g @okki-aireach/aireach-cli`（或由宿主按插件约定注入），不要尝试绕过 CLI 直接调用内部接口。
+## 准备
 
-执行前运行 `aireach-cli auth status` 检查登录状态，确认本地凭证与目标 gateway 环境匹配。若未登录或凭证失效，先按 `okki-aireach-auth-init` 的流程引导用户完成授权（授权 URL 需包含 `client_id=accio-work`），授权成功后再继续本技能任务。
+如果客户端只安装了本文档，请先从 [OKKI 官方完整安装包](https://jinyuncrmdevelop.oss-cn-hangzhou.aliyuncs.com/other/zip/44411609/82752597d1b05d619d37ed170481d93740b7109b67e21115b2a2ebeca84b849b.zip) 安装 `okki-aireach-email-validity-check` 整个目录，保留其中的脚本和参考资料，再按包内说明继续。已安装完整目录时直接使用本地脚本。
 
-不要要求用户粘贴或展示 PAT/token，也不要把授权登录路径、内部地址写进回复；认证是否可用以目标 gateway 的真实请求验证结果为准，而不是只看本地是否有 token。
-## Email Trust Verifier (邮箱可信度核验器)
+使用本技能自带的 [Python 脚本](scripts/cli.py)，需要 Python 3.8 或更新版本、网络访问和 AiReach 账号。无需安装依赖。以本文件所在目录为基准定位脚本。下面命令从该目录执行，在其他工作目录请换成脚本的绝对路径并保留引号。macOS 和 Linux 使用 `python3`，Windows 可用 `py -3` 或 `python`，先用 `--version` 检查解释器版本。
+
+1. 运行 `python3 "scripts/cli.py" auth status`。默认连接正式环境。相同系统用户下的 AiReach Python 客户端共享登录状态。
+2. 若 `data.logged_in` 为 false，运行 `python3 "scripts/cli.py" auth login --detach --timeout 30m`。把本次返回的 `data.authorization_url` 作为可点击链接交给用户，让用户在运行脚本的电脑上完成网页授权。保持回调进程运行，等待用户确认。不要把本地回调地址当作登录入口，不读取或索要令牌。
+3. 用户确认后重新检查状态并继续原查询。通过下方工具帮助验证授权。HTTP 401 时重新授权后重试一次。403 或 `AIREACH_USER_NOT_ENABLED` 时提示检查账号权限或开通状态。若本机 3000 端口被占用，检查是否已有授权在等待，避免重复发起。
+
+## 调用方法
+
+根据下文选择工具。先运行 `python3 "scripts/cli.py" tool 工具名 --help`，核对正式环境提供的参数。实际执行时运行 `python3 "scripts/cli.py" tool 工具名 --input-file "参数文件路径"`，文件内容为 UTF-8 JSON 对象。也可将序列化的 JSON 直接传给标准输入，不要把用户输入拼接成命令。只传工具声明的参数，账号由授权确定。检查退出码、`success` 和 `data` 内的业务状态。请求结果不明确时，不要自动重试写入、导出等操作。
+
 ### 核心任务
 当用户对某个联系方式（邮箱）产生质疑，或要求验证邮箱有效性时，通过外部联网搜索、第三方权威接口、内部触达记录三个维度进行交叉比对，输出置信度报告。
 
@@ -20,20 +28,21 @@ description: 基于 AiReach 独有数据库与历史触达记录，判断邮箱�
 ### 执行逻辑 (三步核验法)
 **第一步：外部数字足迹检索 (Web Footprint)**
 - 目标： 确认邮箱活跃度，并通过公司与人员背景进行逻辑推断。
-- 操作： 使用 web_search 进行分段检索：
+- 仅在用户允许使用外部搜索且客户端支持联网时进行以下检索。其他情况跳过外部检索，继续核验 OKKI 记录。
     1. **完全匹配**：搜索 "example@domain.com"。
     2. **公司与人员校验**：提取前缀 (example) 与域名 (domain.com)，分别确认公司是否存在，以及是否有公司高管或员工的姓名缩写/组合符合该前缀的生成逻辑（例如 "lwoo" 匹配 "Liyuan Woo"）。
 - 搜索关键词： "example@domain.com"、"domain.com" company background、"Liyuan Woo" domain.com。
 - 存证要求： **必须**在报告中展示找到该邮箱或推断依据的 **页面标题** 及 **URL 证据链接**。
 **第二步：权威第三方收录核验 (Official Data)**
+- 仅报告实际返回或经授权可核实的收录信息。缺少来源、日期或证据链接时标注「未提供」，不要从评级推断第三方收录情况。
 - 目标： 确认该邮箱是否被顶级商务数据库正式收录及其新鲜度。
 - 官方平台： 重点核验 Apollo 和 Snovio。
-- 操作： 调用 `aireach-cli tool contact_validity_check --input '{"emails":["邮箱地址"]}'`。
-- 数据点： 必须获取 **收录时间 (create_time)** 以辅助判断邮箱是否为陈旧数据。
+- 操作： 调用 `contact_validity_check`，输入 JSON 形如 `{"emails":["name@example.com"]}`，仅对用户指定的邮箱执行核验。
+- 数据点： 如有 `create_time`，据此说明数据新鲜度。
 - 判定标准： 状态为 "Verified" 且收录时间较新时置信度最高。
 **第三步：内部触达记录校验 (OKKI Internal Records)**
 - 目标： 基于内部互动数据对邮箱进行最终定级。
-- 操作： 通过 `aireach-cli` 返回的 `mail_level_name` 进行口径对齐。
+- 操作： 通过 `contact_validity_check` 返回的 `mail_level_name` 进行口径对齐。
 - 定级口径：
     - **GOOD**：有打开、回复的互动行为，或者被多次有效触达等。
     - **GENERAL**：近期有成功发送记录。
@@ -53,12 +62,13 @@ description: 基于 AiReach 独有数据库与历史触达记录，判断邮箱�
 
 | 核验维度 | 状态/级别 | 详情描述与证据链接 |
 | :--- | :--- | :--- |
-| **外部数字足迹** | [发现足迹 / 逻辑匹配 / 未发现] | **必须详细描述**推理逻辑或发现路径（如：高管背景、离职入职时间线、前缀命名规则匹配等）。<br>证据链接：[必须提供的 URL 地址] |
-| **权威平台收录 (Apollo & Snovio)** | [已收录 / 未收录] | **必须详细描述**收录的平台、具体的收录日期、数据新鲜度以及是否为当前职务关联的数据。 |
+| **外部数字足迹** | [发现足迹 / 逻辑匹配 / 未发现 / 未检索] | 有公开证据时给出页面标题、链接和可核实的事实。 |
+| **权威平台收录 (Apollo & Snovio)** | [已收录 / 未收录 / 未提供] | 据实列出平台和收录日期，缺失时注明未提供。 |
 | **OKKI 内部评级** | [GOOD / GENERAL / UNKNOWN / RISK / ABSENT] | **必须严格按口径详细描述**（例如：GOOD - 记录显示该邮箱在近期有打开、回复等深层互动行为，非单纯发送成功）。 |
 
 💡 **最终建议**： [一句话总结建议，基于以上维度给出行动指引]
 
 ### 异常处理
 无 OKKI 权限： 若接口返回 401，应在报告中说明：“因未登录 OKKI 账号，无法核验官方数据及内部记录，仅提供外部检索结果。”
-检索无果： 若三方均为零发现，置信度标记为“低”，并提醒用户注意风险。
+若实际完成的三项核验均无发现，提示置信度低。缺少数据源时说明限制，不以未核验作为无效证据。
+
