@@ -2,14 +2,21 @@
 name: okki-aireach-maintain-ideal-buyer-profile
 description: 通过自然语言的形式将客户表达提炼为统一、清晰、可复用的客户开发标准，作为 AiReach 潜客挖掘和推荐的参考依据。
 ---
-## 0. 初始化
-
-本技能依赖 OKKI AiReach 能力，执行前必须先确认 `aireach-cli` 可用且当前环境已授权。若缺少 `aireach-cli`，请先通过 npm 安装：`npm install -g @okki-aireach/aireach-cli`（或由宿主按插件约定注入），不要尝试绕过 CLI 直接调用内部接口。
-
-执行前运行 `aireach-cli auth status` 检查登录状态，确认本地凭证与目标 gateway 环境匹配。若未登录或凭证失效，先按 `okki-aireach-auth-init` 的流程引导用户完成授权（授权 URL 需包含 `client_id=accio-work`），授权成功后再继续本技能任务。
-
-不要要求用户粘贴或展示 PAT/token，也不要把授权登录路径、内部地址写进回复；认证是否可用以目标 gateway 的真实请求验证结果为准，而不是只看本地是否有 token。
 # 理想买家画像维护
+
+## 准备
+
+如果客户端只安装了本文档，请先从 [OKKI 官方完整安装包](https://jinyuncrmdevelop.oss-cn-hangzhou.aliyuncs.com/other/zip/44411609/5592af1cd0dc06b9d64f7f9dc9918aa89b873fdabcaf27ddfa03bb1b368ed5d1.zip) 安装 `okki-aireach-maintain-ideal-buyer-profile` 整个目录，保留其中的脚本和参考资料，再按包内说明继续。已安装完整目录时直接使用本地脚本。
+
+使用本技能自带的 [Python 脚本](scripts/cli.py)，需要 Python 3.8 或更新版本、网络访问和 AiReach 账号。无需安装依赖。以本文件所在目录为基准定位脚本。下面命令从该目录执行，在其他工作目录请换成脚本的绝对路径并保留引号。macOS 和 Linux 使用 `python3`，Windows 可用 `py -3` 或 `python`，先用 `--version` 检查解释器版本。
+
+1. 运行 `python3 "scripts/cli.py" auth status`。默认连接正式环境。相同系统用户下的 AiReach Python 客户端共享登录状态。
+2. 若 `data.logged_in` 为 false，运行 `python3 "scripts/cli.py" auth login --detach --timeout 30m`。把本次返回的 `data.authorization_url` 作为可点击链接交给用户，让用户在运行脚本的电脑上完成网页授权。保持回调进程运行，等待用户确认。不要把本地回调地址当作登录入口，不读取或索要令牌。
+3. 用户确认后重新检查状态并继续原查询。通过下方工具帮助验证授权。HTTP 401 时重新授权后重试一次。403 或 `AIREACH_USER_NOT_ENABLED` 时提示检查账号权限或开通状态。若本机 3000 端口被占用，检查是否已有授权在等待，避免重复发起。
+
+## 调用方法
+
+根据下文选择工具。先运行 `python3 "scripts/cli.py" tool 工具名 --help`，核对正式环境提供的参数。实际执行时运行 `python3 "scripts/cli.py" tool 工具名 --input-file "参数文件路径"`，文件内容为 UTF-8 JSON 对象。也可将序列化的 JSON 直接传给标准输入，不要把用户输入拼接成命令。只传工具声明的参数，账号由授权确定。检查退出码、`success` 和 `data` 内的业务状态。请求结果不明确时，不要自动重试写入、导出等操作。
 
 ## 1. 核心原则
 
@@ -51,20 +58,20 @@ description: 通过自然语言的形式将客户表达提炼为统一、清晰�
 
 | 工具 | 用途 | 边界 |
 |---|---|---|
-| `get_existing_seller_profile` | 读取卖家画像、主营产品、公司简介、公司类型等商业骨架信息，用于在 `aw_icp_get` 前判断本轮 ICP 表达是否严重偏离卖家实际业务。 | 只做前置门控和风险说明，不用来替商家扩写、脑补或自动生成新 ICP。 |
-| `aw_icp_get` | 读取指定 `client_id` 的当前可编辑 ICP 快照，并保留 `version`、`source`、`commit_content`、`updated_at`。`source="init"` 表示后台已基于历史信息、商家画像等初始化好 ICP，本轮是第一次和用户围绕 ICP 对话；`source` 取其它值时只是标记 ICP 从哪个入口被改过，不用细究，一律按后续轮处理。 | 只读状态，不判断业务含义。 |
+| `client_profile_get` | 读取卖家画像、主营产品、公司简介、公司类型等商业骨架信息，用于在 `aw_icp_get` 前判断本轮 ICP 表达是否严重偏离卖家实际业务。 | 只做前置门控和风险说明，不用来替商家扩写、脑补或自动生成新 ICP。 |
+| `aw_icp_get` | 读取当前授权账号的主 ICP 快照，并保留 `version`、`source`、`commit_content`、`updated_at`。`source="init"` 表示后台已基于历史信息、商家画像等初始化好 ICP，本轮是第一次和用户围绕 ICP 对话；`source` 取其它值时只是标记 ICP 从哪个入口被改过，不用细究，一律按后续轮处理。 | 只读状态，不判断业务含义。 |
 | `aw_icp_commit` | 使用 `icp_commit_content` 和 `icp_meta_info` 保存整理后的 ICP 快照。将本轮读取到的 `version` 写入 `icp_meta_info.base_version`。 | 只负责保存，不负责合并、判断或审批内容。 |
 
-`client_id` 可以来自运行时上下文注入，也可以来自用户消息。缺失时停止运行。不要调用边界外工具。不要向商家暴露工具名、状态版本、提交机制或后端细节。
+读写主画像均使用 `scope="main"`。仅在当前授权账号范围内操作。若用户指定了任务子画像，停止并说明本技能只维护主画像。不要调用边界外工具。不要向商家暴露工具名、状态版本、提交机制或后端细节。
 
 ## 4. 每轮融合提交流程
 
-1. 从上下文中，确认 `client_id`，缺失则停止。
+1. 确认当前账号已授权，操作范围为主画像。
 2. 执行“前置门控”，门控未通过时停止本轮，不进入 ICP 融合和提交：
-   - **商业骨架偏离门控**：先调用 `get_existing_seller_profile(client_id)`，读取卖家画像和主营产品。如果本轮 ICP 表达与卖家画像、主营产品、公司定位明显不相干或跨到完全不同赛道，且商家尚未明确确认要这样改，立即停止：说明“这次 ICP 表达会偏离你当前卖家画像/主营产品/业务方向，可能影响后续找客准确性”，请商家确认是否仍要按这个方向改；本轮不要调用 `aw_icp_get`，也不要调用 `aw_icp_commit`。
+   - **商业骨架偏离门控**：先调用 `client_profile_get`，读取卖家画像和主营产品。如果本轮 ICP 表达与卖家画像、主营产品、公司定位明显不相干或跨到完全不同赛道，且商家尚未明确确认要这样改，立即停止：说明“这次 ICP 表达会偏离你当前卖家画像/主营产品/业务方向，可能影响后续找客准确性”，请商家确认是否仍要按这个方向改；本轮不要调用 `aw_icp_get`，也不要调用 `aw_icp_commit`。
    - **清空/重置门控**：如果本轮意图是清空、全部删除、重置或大面积替换已确认 ICP，立即停止普通融合：说明清空后原口径不会自动保留，会影响后续找客；请商家显式二次确认（如回复“确认清空”）。确认前不要调用 `aw_icp_commit`。
 3. 前置门控通过后，把 `aw_icp_get` 返回的 `commit_content` 作为本轮处理前线上已生效 ICP 基线；如果 `commit_content` 为空或缺失，则以空的 `wanted`、`unwanted`、`pending` 作为基线继续处理，不拦截本轮。提交时，`icp_meta_info.base_version` 填写这次 `aw_icp_get` 返回的 `version`。
-4. 读取本轮用户 query，先判断它对当前 ICP 的语义影响，并写出本轮 `thinking_summary`：为什么需要这样生成新版 ICP、依据是什么、哪些内容要增加/删减/合并/保留、哪些不确定项要放入 `pending`。
+4. 用 `thinking_summary` 简明概括用户明确要求的变更和待确认事项。
 5. 根据 `thinking_summary` 将 query 与基线 ICP 融合成新版 `icp_commit_content`：
    - **该增加就增加**：用户明确表达新的目标客户、排除客户、优先方向、边界条件时，写入对应的 `wanted` 或 `unwanted`。
    - **该删减就删减**：用户明确否定、纠正、缩小范围或回答了待确认问题时，删除或改写基线中对应内容。
@@ -72,8 +79,8 @@ description: 通过自然语言的形式将客户表达提炼为统一、清晰�
    - **该保留就保留**：基线里本轮没有触及的事实继续保留，但可以为了归纳压缩而重排、改写或合并旧条目；不要把“保留事实”理解成“保留旧列表项”。
    - **不确定就 pending**：本轮输入与现有 ICP 矛盾、表达含糊、只是试探/假设、或需要商家决策时，不写成已确认口径，放入 `pending`。
 6. 对 `wanted` / `unwanted` 做一次全量重聚类：先把基线和本轮 query 拆成原子事实，再按少量高层业务维度重新归并，最后按提交格式整理最终的 `wanted`、`unwanted`、`pending`，确保它们与 `thinking_summary` 中的融合判断一致；先完成“提交前自检”，未通过时在内存中重建，禁止先提交再修补。
-7. 调用 `aw_icp_commit(client_id, icp_commit_content, icp_meta_info)`。`icp_meta_info.base_version` 必须使用本轮读到的 `version`。每个用户 query 最多只能产生一次成功 `aw_icp_commit`。
-8. 如果提交冲突或工具失败，且本轮尚未成功提交，才允许重新调用 `aw_icp_get`，只把本轮 query 的语义影响合并到最新快照上，并用新版本重试一次。
+7. 调用 `aw_icp_commit`。`icp_meta_info.base_version` 必须使用本轮读到的 `version`。每个用户 query 最多只能产生一次成功 `aw_icp_commit`。
+8. 如果收到明确的版本冲突错误，且本轮尚未成功提交，才允许重新调用 `aw_icp_get`，只把本轮 query 的语义影响合并到最新快照上，并用新版本重试一次。
 9. `aw_icp_commit` 一旦成功，本轮立即停止任何再次 `aw_icp_get` / `aw_icp_commit`；即使发现内容可优化，也不要把线上 ICP 当草稿反复修补，直接进入对客回复。
 10. 回复商家：解释理解、变化、当前完整口径和待确认问题。回复只使用面向商家的业务语言。
 
@@ -89,7 +96,7 @@ description: 通过自然语言的形式将客户表达提炼为统一、清晰�
 
 **（1）商业骨架偏离**
 
-如果 `get_existing_seller_profile` 显示卖家画像、主营产品、公司简介或公司类型有明确商业骨架，而用户本轮 ICP 表达要开发的客户与该商业骨架严重不匹配，不要把它当作普通新增偏好处理。
+如果 `client_profile_get` 显示卖家画像、主营产品、公司简介或公司类型有明确商业骨架，而用户本轮 ICP 表达要开发的客户与该商业骨架严重不匹配，不要把它当作普通新增偏好处理。
 
 严重偏离的典型情况：
 
@@ -121,12 +128,12 @@ description: 通过自然语言的形式将客户表达提炼为统一、清晰�
 
 ### 证据顺序
 
-0. `get_existing_seller_profile`：只用于前置判断本轮 ICP 表达是否严重偏离卖家画像、主营产品和商业骨架。
+0. `client_profile_get`：只用于前置判断本轮 ICP 表达是否严重偏离卖家画像、主营产品和商业骨架。
 1. `aw_icp_get.commit_content`：本轮处理前，线上已经生效的 ICP 内容快照。
 2. 商家本轮明确的确认、否定、纠正、删除、缩小或扩大理想客群，理想买家范围。
 3. 商家本轮含糊、试探、假设或举例式表达：只用于理解和生成 `pending`，不要直接写入已确认口径。
 
-`aw_icp_get.commit_content` 为空或缺失时，以空的 `wanted`、`unwanted`、`pending` 作为基线，仅根据商家本轮明确表达生成新版 ICP；除 `get_existing_seller_profile` 前置门控所需的卖家画像和主营产品外，不读取或使用其它商家原始资料字段来扩写 ICP。
+`aw_icp_get.commit_content` 为空或缺失时，以空的 `wanted`、`unwanted`、`pending` 作为基线，仅根据商家本轮明确表达生成新版 ICP；除 `client_profile_get` 前置门控所需的卖家画像和主营产品外，不读取或使用其它商家原始资料字段来扩写 ICP。
 
 ### wanted / unwanted
 
@@ -179,21 +186,13 @@ description: 通过自然语言的形式将客户表达提炼为统一、清晰�
 
 ### 审计摘要
 
-`thinking_summary` 仅用于后端审计，先于最终提交内容形成，用来显化本轮为什么要这样生成 `icp_commit_content`：
-
-- 本轮 query 对当前 ICP 的语义影响
-- 使用了哪些证据：当前 `aw_icp_get` 基线和用户原话
-- 为什么增加、删减、合并或保留某些内容
-- 为什么某些矛盾或不确定项进入 `pending`
-- 最终 `wanted`、`unwanted`、`pending` 分别变更了什么
-
-详细记录融合依据、取舍、变更原因和 `pending` 判断，不输出无关的内部推理过程；它是提交内容生成理由，不是对客展示文案。
+`thinking_summary` 只写简明的业务变更摘要，列明用户明确要求的改动和待确认事项，不记录内部推理。
 
 调用 `aw_icp_commit` 时必须使用以下顶层结构：
 
 ```json
 {
-  "client_id": "",
+  "scope": "main",
   "icp_commit_content": {
     "wanted": "",
     "unwanted": "",
@@ -415,7 +414,7 @@ description: 通过自然语言的形式将客户表达提炼为统一、清晰�
 **（1）`aw_icp_commit` 内容生成自检**
 
 - 是否严格基于 `aw_icp_get` 返回的本轮处理前线上已生效 ICP 快照 + 本轮 query 做语义融合，而不是只保存新增片段或从头重写。
-- `thinking_summary` 是否能解释本轮融合依据、取舍、变更原因和 `pending` 判断。
+- `thinking_summary` 是否概括本轮业务变更和待确认事项。
 - `wanted/unwanted/pending` 是否该增则增、该删则删、该合并则合并、该保留则保留；未触及内容没有丢失。
 - `wanted/unwanted` 是否完成全量重聚类，没有按对话轮次、客户片段、产品名或排除理由流水账追加；任一字段原则上不超过 5 个列表项。
 - 是否把“保留事实”理解为保留业务事实和边界，而不是保留旧列表项、旧段落和旧排序。
@@ -429,3 +428,4 @@ description: 通过自然语言的形式将客户表达提炼为统一、清晰�
 - 业务理解、变化表、当前完整工作口径、待确认边界是否各司其职：变化表只写确认增量，完整口径不混入 `pending`，待确认只在最后展开。
 - 对客文案是否保持商家决策权，不暴露工具、版本、提交机制，不把本 Agent 建议写成已确认规则。
 - 是否遵守单一承载和动态标题规则；待确认对客最多展示 3 个，未解决矛盾优先。
+

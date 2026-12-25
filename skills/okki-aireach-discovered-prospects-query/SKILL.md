@@ -2,19 +2,26 @@
 name: okki-aireach-discovered-prospects-query
 description: 用自然语言检索 AiReach 已挖掘的潜客，支持按时间、国家、分层、建档/触达状态、主营品类等条件定向查询。
 ---
-## 0. 初始化
-
-本技能依赖 OKKI AiReach 能力，执行前必须先确认 `aireach-cli` 可用且当前环境已授权。若缺少 `aireach-cli`，请先通过 npm 安装：`npm install -g @okki-aireach/aireach-cli`（或由宿主按插件约定注入），不要尝试绕过 CLI 直接调用内部接口。
-
-执行前运行 `aireach-cli auth status` 检查登录状态，确认本地凭证与目标 gateway 环境匹配。若未登录或凭证失效，先按 `okki-aireach-auth-init` 的流程引导用户完成授权（授权 URL 需包含 `client_id=accio-work`），授权成功后再继续本技能任务。
-
-不要要求用户粘贴或展示 PAT/token，也不要把授权登录路径、内部地址写进回复；认证是否可用以目标 gateway 的真实请求验证结果为准，而不是只看本地是否有 token。
 # AiReach Discovered Prospects Query
+
+## 准备
+
+如果客户端只安装了本文档，请先从 [OKKI 官方完整安装包](https://jinyuncrmdevelop.oss-cn-hangzhou.aliyuncs.com/other/zip/44411609/229f348f7a8d3d4446870de91f2887f596e8813e0209863b3b10c2392cddcace.zip) 安装 `okki-aireach-discovered-prospects-query` 整个目录，保留其中的脚本和参考资料，再按包内说明继续。已安装完整目录时直接使用本地脚本。
+
+使用本技能自带的 [Python 脚本](scripts/cli.py)，需要 Python 3.8 或更新版本、网络访问和 AiReach 账号。无需安装依赖。以本文件所在目录为基准定位脚本。下面命令从该目录执行，在其他工作目录请换成脚本的绝对路径并保留引号。macOS 和 Linux 使用 `python3`，Windows 可用 `py -3` 或 `python`，先用 `--version` 检查解释器版本。
+
+1. 运行 `python3 "scripts/cli.py" auth status`。默认连接正式环境。相同系统用户下的 AiReach Python 客户端共享登录状态。
+2. 若 `data.logged_in` 为 false，运行 `python3 "scripts/cli.py" auth login --detach --timeout 30m`。把本次返回的 `data.authorization_url` 作为可点击链接交给用户，让用户在运行脚本的电脑上完成网页授权。保持回调进程运行，等待用户确认。不要把本地回调地址当作登录入口，不读取或索要令牌。
+3. 用户确认后重新检查状态并继续原查询。通过下方工具帮助验证授权。HTTP 401 时重新授权后重试一次。403 或 `AIREACH_USER_NOT_ENABLED` 时提示检查账号权限或开通状态。若本机 3000 端口被占用，检查是否已有授权在等待，避免重复发起。
+
+## 调用方法
+
+根据下文选择工具。先运行 `python3 "scripts/cli.py" tool 工具名 --help`，核对正式环境提供的参数。实际执行时运行 `python3 "scripts/cli.py" tool 工具名 --input-file "参数文件路径"`，文件内容为 UTF-8 JSON 对象。也可将序列化的 JSON 直接传给标准输入，不要把用户输入拼接成命令。只传工具声明的参数，账号由授权确定。检查退出码、`success` 和 `data` 内的业务状态。请求结果不明确时，不要自动重试写入、导出等操作。
 
 ## 能力边界
 - 这是对 AiReach 已挖掘潜客池的只读查询，不创建新潜客，不搜索开放网络，不写回状态，不创建营销任务。
 - 对外语义统一视为 AiReach 产品能力，不向用户暴露底层实现名。
-- 数据语义是 AiReach 潜客挖掘任务中的 potential list / `AiSdrTaskDetail` 记录。单任务客户沿用默认任务解析；多任务客户需要传入用户确认的 `task_id`。`task_id` 只用于工具调用，不直接展示给用户。
+- 数据语义是 AiReach 潜客挖掘任务中的 potential list / `AiSdrTaskDetail` 记录。单任务客户沿用默认任务解析；需要区分任务时，以工具当前支持的筛选项为准。
 - 概览统计和分布必须来自工具返回的完整匹配集，不能用最多 100 条 `records` 样本估算。
 - 正常查询只返回数据、统计和 AiReach 查看链接；导出是独立动作，必须用户明确确认后才调用。
 - 导出是独立确认动作：用户明确确认后调用一次 `potential_list_export`，只有工具返回真实 `download_url` 后才能给用户下载链接。
@@ -69,13 +76,13 @@ description: 用自然语言检索 AiReach 已挖掘的潜客，支持按时间�
 
 ## 执行流程
 1. 判断请求是概览、列表还是导出确认。
-2. 对概览或列表，先直接调用 `potential_list_query`。单任务客户会按默认任务返回结果；如果多任务客户缺少 `task_id`，工具会返回可选任务列表，此时用任务名称向用户确认，确认后使用同样的筛选条件和对应 `task_id` 重试。如果用户问多个阶段/建档状态的页面统计，优先使用 `page_metrics.stage_cumulative` 和 `page_metrics.archive_status_filters`；只有“阶段构成/状态分布”类问题才读取 `distributions.stage` 或 `distributions.archive_status`。
+2. 对概览或列表，先直接调用 `potential_list_query`。单任务客户会按默认任务返回结果；用 `query_mode=overview` 查看概览，`query_mode=list` 查看明细。只有工具明确支持 `task_id` 时才可按用户确认的任务重试。无法限定任务时说明限制，不用其他任务替代。如果用户问多个阶段/建档状态的页面统计，优先使用 `page_metrics.stage_cumulative` 和 `page_metrics.archive_status_filters`；只有“阶段构成/状态分布”类问题才读取 `distributions.stage` 或 `distributions.archive_status`。
 3. 如果用户请求了不支持维度，先用支持维度查询或要求澄清，并明确说 unsupported 维度。
 4. 如果是宽泛品类词（例如“园艺类”），只能作为安全 `keyword` 或明确产品词使用；不要承诺语义检索。
 5. 输出时使用工具返回的 `summary`、`page_metrics`、`distributions`、`records`、`actions.view_link`。
 6. 如果用户明确确认导出，调用 `potential_list_export`：
    - `confirmed=true`
-   - 传入与上一轮查询一致的筛选条件；多任务客户继续传入同一个 `task_id`
+   - 仅传导出工具支持的筛选参数。无法保持上一轮范围时停止导出并说明原因。
    - 遵守“导出条件继承”规则，确保导出总数对齐上一轮回答的页面口径或子集口径
 7. 如果工具返回 `status=done` 且存在真实 `download_url`，给出下载链接；如果返回 `empty`、不支持或没有 URL，说明没有可导出的匹配结果或当前条件暂不支持导出，不要编造下载链接。
 
@@ -128,4 +135,5 @@ description: 用自然语言检索 AiReach 已挖掘的潜客，支持按时间�
 - 查看链接只作为简短的 AiReach 链接或动作给出，不要在正文里解释或展开其中的底层参数。
 - 导出只导出完整匹配集，不是当前展示的 10 条或工具返回的 100 条样本。
 - 导出没有返回真实下载链接时，不要声称已经生成文件；按工具返回说明没有结果、暂不支持或导出失败。
+
 
