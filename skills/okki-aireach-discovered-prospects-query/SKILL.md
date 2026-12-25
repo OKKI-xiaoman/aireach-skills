@@ -6,7 +6,7 @@ description: 用自然语言检索 AiReach 已挖掘的潜客，支持按时间�
 
 ## 准备
 
-如果客户端只安装了本文档，请先从 [OKKI 官方完整安装包](https://jinyuncrmdevelop.oss-cn-hangzhou.aliyuncs.com/other/zip/44411609/229f348f7a8d3d4446870de91f2887f596e8813e0209863b3b10c2392cddcace.zip) 安装 `okki-aireach-discovered-prospects-query` 整个目录，保留其中的脚本和参考资料，再按包内说明继续。已安装完整目录时直接使用本地脚本。
+如果客户端只安装了本文档，请先从 [OKKI 官方完整安装包](https://jinyuncrmdevelop.oss-cn-hangzhou.aliyuncs.com/other/zip/44411609/485fa44821ae7da2c1cbf40c49192774ecfc263289cebd986b3691e6dd8f2d7c.zip) 安装 `okki-aireach-discovered-prospects-query` 整个目录，保留其中的脚本和参考资料，再按包内说明继续。已安装完整目录时直接使用本地脚本。
 
 使用本技能自带的 [Python 脚本](scripts/cli.py)，需要 Python 3.8 或更新版本、网络访问和 AiReach 账号。无需安装依赖。以本文件所在目录为基准定位脚本。下面命令从该目录执行，在其他工作目录请换成脚本的绝对路径并保留引号。macOS 和 Linux 使用 `python3`，Windows 可用 `py -3` 或 `python`，先用 `--version` 检查解释器版本。
 
@@ -16,12 +16,12 @@ description: 用自然语言检索 AiReach 已挖掘的潜客，支持按时间�
 
 ## 调用方法
 
-根据下文选择工具。先运行 `python3 "scripts/cli.py" tool 工具名 --help`，核对正式环境提供的参数。实际执行时运行 `python3 "scripts/cli.py" tool 工具名 --input-file "参数文件路径"`，文件内容为 UTF-8 JSON 对象。也可将序列化的 JSON 直接传给标准输入，不要把用户输入拼接成命令。只传工具声明的参数，账号由授权确定。检查退出码、`success` 和 `data` 内的业务状态。请求结果不明确时，不要自动重试写入、导出等操作。
+根据下文选择工具。先运行 `python3 "scripts/cli.py" tool 工具名 --help`，核对正式环境提供的参数。实际执行时运行 `python3 "scripts/cli.py" tool 工具名 --input-file "参数文件路径"`，文件内容为 UTF-8 JSON 对象。也可将序列化的 JSON 直接传给标准输入，不要把用户输入拼接成命令。只传工具声明的参数，账号由授权确定。查询工具在缺少任务时返回的 `task_id` 提示也属于参数声明。检查退出码、`success` 和 `data` 内的业务状态。请求结果不明确时，不要自动重试写入、导出等操作。
 
 ## 能力边界
 - 这是对 AiReach 已挖掘潜客池的只读查询，不创建新潜客，不搜索开放网络，不写回状态，不创建营销任务。
 - 对外语义统一视为 AiReach 产品能力，不向用户暴露底层实现名。
-- 数据语义是 AiReach 潜客挖掘任务中的 potential list / `AiSdrTaskDetail` 记录。单任务客户沿用默认任务解析；需要区分任务时，以工具当前支持的筛选项为准。
+- 数据语义是 AiReach 潜客挖掘任务中的 potential list / `AiSdrTaskDetail` 记录。一次查询只统计一个任务。
 - 概览统计和分布必须来自工具返回的完整匹配集，不能用最多 100 条 `records` 样本估算。
 - 正常查询只返回数据、统计和 AiReach 查看链接；导出是独立动作，必须用户明确确认后才调用。
 - 导出是独立确认动作：用户明确确认后调用一次 `potential_list_export`，只有工具返回真实 `download_url` 后才能给用户下载链接。
@@ -38,6 +38,14 @@ description: 用自然语言检索 AiReach 已挖掘的潜客，支持按时间�
 - 新增潜客、开放网络找客户、语义模糊行业发现、图谱分支分析、按洲筛选、按行业领域大类筛选。
 - 定时推送、创建营销任务、建档/归档/状态写回。
 - 显式获取卖家画像、调用画像工具或把画像获取当作本 skill 的前置步骤。如果缺少业务上下文，只问一个具体澄清问题。
+
+## 选择潜客挖掘任务
+
+1. 已在当前账号确认任务时，带上对应的正整数 `task_id`。未知时，先用原筛选条件调用 `potential_list_query`，省略该字段。例如最近七天概览用 `{"query_mode":"overview","recent_days":7}`。单任务账号可直接使用默认任务的结果。若用户点名了任务，必须先核实默认任务名称与指定名称一致，无法核实时请用户确认后再展示或导出。
+2. 收到 `MISSING_TASK_ID` 时，从返回的候选中提取任务名称、状态和对应的 `task_id`。这一步需要选择任务，不要重新登录或报告零条结果。只向用户展示名称和状态，不复制原始报错。
+3. 用户指定的名称唯一匹配时直接沿用。用户明确允许任选一个处理中的任务时，只从“处理中”选择一个，并说明所选名称。其他情况请用户按名称选择，不默认取第一项。没有候选、重名无法区分或指定任务不可用时，先请用户核对任务，不猜编号或换用其他任务。
+4. 确认后保留原查询模式和全部筛选条件，只补入选中任务的数值型 `task_id`，重试查询一次。即使帮助暂未列出该字段，查询返回的上述候选仍可用于这次重试。再次失败时停止并说明原因。
+5. 核对返回的 `scope.task_id` 与所选任务一致。指定了任务却无法核实时，停止展示和导出。后续概览、明细和筛选沿用已核实的任务，切换账号或任务时重新确认。
 
 ## 参数映射
 - 时间 / 新增 / 最近 N 天：使用 `recent_days`，或 `start_date` + `end_date`。语义对齐 AiReach 潜客列表，按当前阶段使用对应阶段时间字段；不指定阶段时等同列表默认时间口径，不再固定理解为 `visible_time`。
@@ -69,14 +77,14 @@ description: 用自然语言检索 AiReach 已挖掘的潜客，支持按时间�
 - 用户明确问“当前阶段构成、原始阶段分布、建档状态构成”时，才使用 `distributions.stage` 或 `distributions.archive_status`。`distributions.stage` 是当前阶段枚举分布，已打开项不包含已回复；`distributions.archive_status` 逐项展示原始枚举状态，不要自行折叠成“成功建档 / 待建档”两类。
 
 ## 导出条件继承
-- 导出必须继承上一轮查询的所有筛选条件，包括时间、国家、质量、阶段、建档状态、主营产品、公司类型、关键词和 `customs_source_only`。
+- 多任务账号导出必须带上上一轮核实的 `task_id`，单任务账号可沿用默认任务。继承上一轮所有筛选条件，包括时间、国家、质量、阶段、建档状态、主营产品、公司类型、关键词和 `customs_source_only`。
 - 如果上一轮回答的是海关/进出口贸易数据来源子集，导出必须继续传 `customs_source_only=true`，不要只沿用上一轮的宽条件。
 - 如果上一轮回答的是某个页面口径统计，导出该口径时必须传对应筛选条件；例如导出已打开潜客传 `stage="opened", stage_match="at_or_after"`，导出待建档潜客传建档失败状态组合。
 - 导出只导出完整匹配集，不是当前展示的 10 条或工具返回的 100 条样本。
 
 ## 执行流程
 1. 判断请求是概览、列表还是导出确认。
-2. 对概览或列表，先直接调用 `potential_list_query`。单任务客户会按默认任务返回结果；用 `query_mode=overview` 查看概览，`query_mode=list` 查看明细。只有工具明确支持 `task_id` 时才可按用户确认的任务重试。无法限定任务时说明限制，不用其他任务替代。如果用户问多个阶段/建档状态的页面统计，优先使用 `page_metrics.stage_cumulative` 和 `page_metrics.archive_status_filters`；只有“阶段构成/状态分布”类问题才读取 `distributions.stage` 或 `distributions.archive_status`。
+2. 对概览或列表，按“选择潜客挖掘任务”调用 `potential_list_query`。用 `query_mode=overview` 查看概览，`query_mode=list` 查看明细。如果用户问多个阶段/建档状态的页面统计，优先使用 `page_metrics.stage_cumulative` 和 `page_metrics.archive_status_filters`；只有“阶段构成/状态分布”类问题才读取 `distributions.stage` 或 `distributions.archive_status`。
 3. 如果用户请求了不支持维度，先用支持维度查询或要求澄清，并明确说 unsupported 维度。
 4. 如果是宽泛品类词（例如“园艺类”），只能作为安全 `keyword` 或明确产品词使用；不要承诺语义检索。
 5. 输出时使用工具返回的 `summary`、`page_metrics`、`distributions`、`records`、`actions.view_link`。
