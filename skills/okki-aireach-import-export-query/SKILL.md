@@ -6,7 +6,7 @@ description: 检索进出口贸易数据，定位品类采购机会，输出可�
 
 ## 准备
 
-如果客户端只安装了本文档，请先从 [OKKI 官方完整安装包](https://jinyuncrmdevelop.oss-cn-hangzhou.aliyuncs.com/other/zip/44411609/709cb36d19ced6c6a5db6b388db3e0a8799677f2f4a85041478be502d25f49a2.zip) 安装 `okki-aireach-import-export-query` 整个目录，保留其中的脚本和参考资料，再按包内说明继续。已安装完整目录时直接使用本地脚本。
+如果客户端只安装了本文档，请先从 [OKKI 官方技能目录](https://github.com/OKKI-xiaoman/aireach-skills/tree/main/skills/okki-aireach-import-export-query) 安装完整的 `okki-aireach-import-export-query` 文件夹，保留 `scripts/` 和 `references/`。已安装完整目录时直接使用本地脚本。
 
 使用本技能自带的 [Python 脚本](scripts/cli.py)，需要 Python 3.8 或更新版本、网络访问和 AiReach 账号。无需安装依赖。以本文件所在目录为基准定位脚本。下面命令从该目录执行，在其他工作目录请换成脚本的绝对路径并保留引号。macOS 和 Linux 使用 `python3`，Windows 可用 `py -3` 或 `python`，先用 `--version` 检查解释器版本。
 
@@ -33,5 +33,7 @@ python3 "scripts/cli.py" tool trade_source_search --input '{"keyword":"led","sea
 
 ## 回答
 
-用用户的语言先回答问题，再按需要展示最近交易和买卖双方。单据总量取 `total`，公司总数取 `totalCompanyCount`。机会分析只展示实际返回并去重的候选，单次最多 100 条，区分交易事实和推荐判断。用户明确限定条数时按要求展示。没有可靠数据的字段标为未知。不要执行导出、建档、发送邮件或更新画像。
+默认用用户的语言先给业务结论，再按需用表格展示交易和买卖双方。普通单据查询在明细后结束，不附加机会分析或导出建议。仅当用户明确要求 JSON 时，直接返回只含业务结果的合法 JSON，不加代码围栏。任何格式都不展示查询参数、重试过程、工具名、后台字段名、内部标识或原始回包。仅展示匹配的交易，不列出排除项，不猜测代理关系。
+
+核对主体与范围后，单据总量取 `total`，公司总数取 `totalCompanyCount`。机会分析只展示实际返回并去重的候选，单次最多 100 条，区分交易事实和推荐判断。用户明确限定条数时按要求展示。没有可靠数据的字段标为未知。不要执行导出、建档、发送邮件或更新画像。
 
